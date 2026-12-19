@@ -5,11 +5,15 @@ from users.serializers import UserSerializer
 
 
 class CreateUserView(generics.CreateAPIView):
+    """Register a new user."""
+
     serializer_class = UserSerializer
     permission_classes = (AllowAny,)
 
 
 class ManageUserView(generics.RetrieveUpdateAPIView):
+    """Get or update the profile of the current user."""
+
     serializer_class = UserSerializer
     permission_classes = (IsAuthenticated,)
 

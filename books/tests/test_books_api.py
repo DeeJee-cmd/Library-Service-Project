@@ -1,11 +1,14 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from books.models import Book
+from borrowings.models import Borrowing
 
 BOOKS_URL = reverse("books:book-list")
 
@@ -37,7 +40,17 @@ class PublicBookApiTests(APITestCase):
         sample_book(title="Emma", author="Jane Austen")
         res = self.client.get(BOOKS_URL)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(res.data), 2)
+        self.assertEqual(res.data["count"], 2)
+
+    def test_list_is_paginated(self):
+        for i in range(12):
+            sample_book(title=f"Book {i:02d}")
+        res = self.client.get(BOOKS_URL)
+        self.assertEqual(res.data["count"], 12)
+        self.assertEqual(len(res.data["results"]), 10)
+        self.assertIsNotNone(res.data["next"])
+        res = self.client.get(BOOKS_URL, {"page": 2})
+        self.assertEqual(len(res.data["results"]), 2)
 
     def test_retrieve_allowed_for_anonymous(self):
         book = sample_book()
@@ -164,3 +177,16 @@ class AdminBookApiTests(APITestCase):
         res = self.client.delete(detail_url(book.id))
         self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Book.objects.filter(id=book.id).exists())
+
+    def test_delete_book_with_borrowings_is_blocked(self):
+        user = get_user_model().objects.create_user("u@test.com", "pass12345")
+        book = sample_book()
+        Borrowing.objects.create(
+            book=book,
+            user=user,
+            expected_return_date=timezone.localdate() + timedelta(days=3),
+        )
+        res = self.client.delete(detail_url(book.id))
+        self.assertEqual(res.status_code, status.HTTP_409_CONFLICT)
+        self.assertIn("borrowings", res.data["detail"])
+        self.assertTrue(Book.objects.filter(id=book.id).exists())

@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -58,6 +59,16 @@ class BorrowingModelTests(APITestCase):
         self.assertTrue(b.is_active)
         b.actual_return_date = timezone.localdate()
         self.assertFalse(b.is_active)
+
+    def test_book_with_borrowings_cannot_be_deleted(self):
+        sample_borrowing(self.user, self.book)
+        with self.assertRaises(ProtectedError):
+            self.book.delete()
+
+    def test_user_with_borrowings_cannot_be_deleted(self):
+        sample_borrowing(self.user, self.book)
+        with self.assertRaises(ProtectedError):
+            self.user.delete()
 
     def test_str(self):
         b = sample_borrowing(self.user, self.book)
@@ -116,54 +127,64 @@ class BorrowingListDetailTests(APITestCase):
         self.client.force_authenticate(self.user)
         res = self.client.get(BORROWINGS_URL)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        ids = {item["id"] for item in res.data}
+        ids = {item["id"] for item in res.data["results"]}
         self.assertEqual(ids, {self.active.id, self.returned.id})
 
     def test_user_cannot_use_user_id_to_see_others(self):
         self.client.force_authenticate(self.user)
         res = self.client.get(BORROWINGS_URL, {"user_id": self.other.id})
-        ids = {item["id"] for item in res.data}
+        ids = {item["id"] for item in res.data["results"]}
         self.assertNotIn(self.others.id, ids)
         self.assertEqual(ids, {self.active.id, self.returned.id})
 
     def test_filter_is_active_true(self):
         self.client.force_authenticate(self.user)
         res = self.client.get(BORROWINGS_URL, {"is_active": "true"})
-        self.assertEqual([i["id"] for i in res.data], [self.active.id])
+        self.assertEqual([i["id"] for i in res.data["results"]], [self.active.id])
 
     def test_filter_is_active_false(self):
         self.client.force_authenticate(self.user)
         res = self.client.get(BORROWINGS_URL, {"is_active": "false"})
-        self.assertEqual([i["id"] for i in res.data], [self.returned.id])
+        self.assertEqual([i["id"] for i in res.data["results"]], [self.returned.id])
 
     def test_admin_sees_all_by_default(self):
         self.client.force_authenticate(self.admin)
         res = self.client.get(BORROWINGS_URL)
-        self.assertEqual(len(res.data), 3)
+        self.assertEqual(res.data["count"], 3)
 
     def test_admin_filter_by_user_id(self):
         self.client.force_authenticate(self.admin)
         res = self.client.get(BORROWINGS_URL, {"user_id": self.other.id})
-        self.assertEqual([i["id"] for i in res.data], [self.others.id])
+        self.assertEqual([i["id"] for i in res.data["results"]], [self.others.id])
 
     def test_admin_combines_user_id_and_is_active(self):
         self.client.force_authenticate(self.admin)
         res = self.client.get(
             BORROWINGS_URL, {"user_id": self.user.id, "is_active": "true"}
         )
-        self.assertEqual([i["id"] for i in res.data], [self.active.id])
+        self.assertEqual([i["id"] for i in res.data["results"]], [self.active.id])
 
     def test_admin_invalid_user_id_ignored(self):
         self.client.force_authenticate(self.admin)
         res = self.client.get(BORROWINGS_URL, {"user_id": "abc"})
-        self.assertEqual(len(res.data), 3)
+        self.assertEqual(res.data["count"], 3)
 
     def test_list_contains_detailed_book(self):
         self.client.force_authenticate(self.user)
         res = self.client.get(BORROWINGS_URL)
-        book = res.data[0]["book"]
+        book = res.data["results"][0]["book"]
         self.assertEqual(book["title"], "Dune")
         self.assertIn("daily_fee", book)
+
+    def test_list_is_paginated(self):
+        for _ in range(10):
+            sample_borrowing(self.user, self.book)
+        self.client.force_authenticate(self.user)
+        res = self.client.get(BORROWINGS_URL)
+        self.assertEqual(res.data["count"], 12)
+        self.assertEqual(len(res.data["results"]), 10)
+        res = self.client.get(BORROWINGS_URL, {"page": 2})
+        self.assertEqual(len(res.data["results"]), 2)
 
     def test_detail_own_borrowing(self):
         self.client.force_authenticate(self.user)
