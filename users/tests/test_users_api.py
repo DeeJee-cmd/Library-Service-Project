@@ -39,7 +39,7 @@ class UserRegistrationTests(APITestCase):
     def test_register_user(self):
         payload = {
             "email": "new@example.com",
-            "password": "secret123",
+            "password": "Str0ng-Pass!42",
             "first_name": "Ann",
             "last_name": "Lee",
         }
@@ -47,12 +47,12 @@ class UserRegistrationTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertNotIn("password", res.data)
         user = User.objects.get(email="new@example.com")
-        self.assertTrue(user.check_password("secret123"))
+        self.assertTrue(user.check_password("Str0ng-Pass!42"))
 
     def test_cannot_register_as_staff(self):
         payload = {
             "email": "sneaky@example.com",
-            "password": "secret123",
+            "password": "Str0ng-Pass!42",
             "is_staff": True,
         }
         res = self.client.post(CREATE_URL, payload)
@@ -60,27 +60,29 @@ class UserRegistrationTests(APITestCase):
         self.assertFalse(User.objects.get(email="sneaky@example.com").is_staff)
 
     def test_duplicate_email_rejected(self):
-        User.objects.create_user("dup@example.com", "secret123")
+        User.objects.create_user("dup@example.com", "Str0ng-Pass!42")
         res = self.client.post(
-            CREATE_URL, {"email": "dup@example.com", "password": "secret123"}
+            CREATE_URL, {"email": "dup@example.com", "password": "Str0ng-Pass!42"}
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_short_password_rejected(self):
-        res = self.client.post(
-            CREATE_URL, {"email": "x@example.com", "password": "abc"}
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+    def test_weak_passwords_rejected(self):
+        for weak in ("abc", "12345", "aaaaa", "password123", "12345678"):
+            res = self.client.post(
+                CREATE_URL, {"email": "x@example.com", "password": weak}
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, weak)
+            self.assertIn("password", res.data)
         self.assertFalse(User.objects.filter(email="x@example.com").exists())
 
 
 class JwtAuthTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user("jwt@example.com", "secret123")
+        self.user = User.objects.create_user("jwt@example.com", "Str0ng-Pass!42")
 
     def _tokens(self):
         res = self.client.post(
-            TOKEN_URL, {"email": "jwt@example.com", "password": "secret123"}
+            TOKEN_URL, {"email": "jwt@example.com", "password": "Str0ng-Pass!42"}
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         return res.data
@@ -117,7 +119,7 @@ class JwtAuthTests(APITestCase):
 class ProfileTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
-            "me@example.com", "secret123", first_name="Old"
+            "me@example.com", "Str0ng-Pass!42", first_name="Old"
         )
 
     def test_profile_requires_auth(self):
@@ -142,12 +144,20 @@ class ProfileTests(APITestCase):
         self.client.force_authenticate(self.user)
         res = self.client.put(
             ME_URL,
-            {"email": "me@example.com", "password": "brandnew123", "first_name": "X"},
+            {"email": "me@example.com", "password": "Br4nd-New!77", "first_name": "X"},
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.user.refresh_from_db()
-        self.assertTrue(self.user.check_password("brandnew123"))
-        self.assertNotEqual(self.user.password, "brandnew123")
+        self.assertTrue(self.user.check_password("Br4nd-New!77"))
+        self.assertNotEqual(self.user.password, "Br4nd-New!77")
+
+    def test_weak_password_rejected_on_profile_update(self):
+        self.client.force_authenticate(self.user)
+        for weak in ("12345", "aaaaa"):
+            res = self.client.patch(ME_URL, {"password": weak})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, weak)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("Str0ng-Pass!42"))
 
     def test_cannot_make_self_staff(self):
         self.client.force_authenticate(self.user)
