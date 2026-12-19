@@ -9,11 +9,11 @@ class Borrowing(models.Model):
     expected_return_date = models.DateField()
     actual_return_date = models.DateField(null=True, blank=True)
     book = models.ForeignKey(
-        "books.Book", on_delete=models.CASCADE, related_name="borrowings"
+        "books.Book", on_delete=models.PROTECT, related_name="borrowings"
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="borrowings",
     )
 
