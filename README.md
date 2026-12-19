@@ -11,6 +11,9 @@ return books, and every borrowing automatically updates the stock.
 - **Borrowings** – create (inventory −1), list/detail with filtering, return (inventory +1).
 - **JWT with a custom header** – `Authorize: Bearer <token>` (convenient with ModHeader).
 - **Swagger / OpenAPI** documentation (`drf-spectacular`).
+- Pagination on list endpoints (10 items per page).
+- Borrowing history is protected: books and users that have borrowings cannot be deleted.
+- Password strength validation (Django `AUTH_PASSWORD_VALIDATORS`).
 - Tests + coverage (99 %), flake8 clean.
 
 ## Tech stack
@@ -85,6 +88,13 @@ Access tokens live 60 minutes; use `POST /users/token/refresh/` with
 | PUT / PATCH     | `/books/<id>/` | admin only | Update a book (also the inventory)  |
 | DELETE          | `/books/<id>/` | admin only | Delete a book                       |
 
+Deleting a book that has any borrowings (active or historical) is blocked and returns
+`409 Conflict`:
+
+```json
+{ "detail": "This book cannot be deleted because it has borrowings in the history. Set its inventory to 0 instead." }
+```
+
 Book fields: `title`, `author`, `cover` (`HARD` | `SOFT`), `inventory` (copies available now,
 integer ≥ 0), `daily_fee` (USD, decimal).
 
@@ -98,7 +108,9 @@ integer ≥ 0), `daily_fee` (USD, decimal).
 | GET         | `/users/me/`            | authenticated | My profile                |
 | PUT / PATCH | `/users/me/`            | authenticated | Update my profile         |
 
-Fields: `email`, `password` (write-only, min 5 chars), `first_name`, `last_name`,
+Fields: `email`, `password` (write-only, validated by Django's password validators:
+min. 8 characters, not too similar to the user data, not a common password, not
+entirely numeric; applies to registration and to `PUT/PATCH /users/me/`), `first_name`, `last_name`,
 `is_staff` (read-only – users cannot make themselves admins).
 
 ### Borrowings
@@ -142,7 +154,21 @@ No body. Sets `actual_return_date` to today and increases the book's inventory b
 - `400` – the borrowing was already returned (you can't return it twice).
 - `404` – the borrowing doesn't exist or belongs to another user (for non-admins).
 
-### Borrowing response example
+### Pagination
+
+`GET /books/` and `GET /borrowings/` are paginated (page size 10). Use `?page=2` to
+get the next page. It can be combined with filters, e.g. `/borrowings/?is_active=true&page=2`.
+
+```json
+{
+  "count": 23,
+  "next": "http://127.0.0.1:8000/books/?page=2",
+  "previous": null,
+  "results": [ { "id": 1, "title": "Dune", "...": "..." } ]
+}
+```
+
+### Borrowing response example (single item, also an element of `results` in the list)
 
 ```json
 {
@@ -160,6 +186,10 @@ No body. Sets `actual_return_date` to today and increases the book's inventory b
 ```
 
 ## Data constraints
+
+`Borrowing.book` and `Borrowing.user` use `on_delete=PROTECT`, so the borrowing history can
+never be wiped by deleting a book or a user. To "remove" a user, deactivate the account
+(`is_active=False` in the admin panel); to withdraw a book, set its inventory to 0.
 
 The `Borrowing` model has database-level check constraints:
 `expected_return_date >= borrow_date` and `actual_return_date` is either empty or `>= borrow_date`.
